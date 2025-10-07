@@ -1,0 +1,176 @@
+---
+title: "Trabajo Final"
+author: "Marianela Giraudo"
+format: html
+editor: visual
+html:
+    embed-resources: true
+    theme: cosmo
+    toc: true
+    toc-depth: 2
+    code-fold: true
+---
+
+# Introducción
+
+La natalidad constituye un indicador demográfico fundamental para comprender la dinámica poblacional de un país.\
+En este trabajo se analiza la **tasa de natalidad en Argentina entre los años 2000 y 2023**, utilizando datos provenientes de la Dirección de Estadísticas e Información de Salud (DEIS), del Ministerio de Salud de la Nación.
+
+El objetivo principal es **explorar la evolución temporal de la natalidad y sus diferencias regionales por provincia**, aplicando técnicas de manejo y visualización de datos en RStudio.\
+Además, se presenta una aplicación web desarrollada en **Shiny**, que permite la interacción dinámica con los datos.
+
+## Definición del caso y exploración
+
+La base de datos utilizada es `tasa-natalidad-deis-2000-2023.csv`, proveniente de la Dirección de Estadísticas e Información de Salud (DEIS), Ministerio de Salud de la Nación.
+
+El dataset contiene la tasa de natalidad en Argentina, organizada en formato **ancho**:\
+- Una columna de tiempo (`indice_tiempo`)\
+- Una columna para cada jurisdicción (Argentina y 24 jurisdicciones provinciales).
+
+### Variables originales
+
+El archivo incluye las siguientes columnas principales:
+
+-   `indice_tiempo`: fecha de referencia (ejemplo `"2000-01-01"`, `"2001-01-01"`, etc.).\
+-   `natalidad_argentina`: tasa de natalidad a nivel nacional.\
+-   `natalidad_ciudad_autonoma_de_buenos_aires`: tasa de CABA y tasas de natalidad de cada provincia: `natalidad_buenos_aires`, `natalidad_catamarca`, `natalidad_chaco`, etc.\
+
+```{r}
+# ---- Librerías ----
+suppressPackageStartupMessages({
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(lubridate)
+library(janitor)
+library(ggplot2)
+library(shiny)
+library(plotly)
+library(RColorBrewer)
+library(bslib)
+library(viridis)
+})
+
+# Lectura del dataset original
+natalidad <- read.csv("tasa-natalidad-deis-2000-2023.csv", stringsAsFactors = FALSE)
+
+# Dimensiones y primeras observaciones
+dim(natalidad)
+
+```
+
+## Limpieza de datos
+
+El dataset original no se encontraba en formato **tidy** (ordenado), por lo que se aplicaron los siguientes pasos de transformación:
+
+-   **Transformación de formato ancho a largo**: Se utilizó `pivot_longer()` para convertir todas las columnas de provincias en una sola variable (`jurisdiccion`), con su correspondiente valor de tasa (`tasa`).
+
+-   **Extracción del año**: A partir de `indice_tiempo` se generó una nueva variable `anio` con el año en formato numérico.
+
+-   **Estandarización de nombres**: Se eliminaron los prefijos `"natalidad_"`, se reemplazaron guiones bajos por espacios y se transformó a formato título (`str_to_title`).
+
+-   **Recodificación de excepciones**:
+
+`"Ciudad Autonoma De Buenos Aires"` → `"CABA"` , `"Cordoba"` → `"Córdoba"` , `"Entre Rios"` → `"Entre Ríos"` , etc.
+
+```{r}
+
+# Renombrar columna fecha
+natalidad <- natalidad %>% rename(fecha = indice_tiempo)
+
+# ---- Transformación a formato largo ----
+natalidad_long <- natalidad %>%
+  pivot_longer(
+    cols = -fecha,
+    names_to = "jurisdiccion",
+    values_to = "tasa"
+  ) %>%
+  mutate(
+    anio = lubridate::year(as.Date(fecha)),
+    jurisdiccion = str_replace(jurisdiccion, "^natalidad_", "") %>%
+      str_replace_all("_", " ") %>%
+      str_to_title()
+  ) %>%
+  mutate(jurisdiccion = recode(jurisdiccion,
+                               "Ciudad Autonoma De Buenos Aires" = "CABA",
+                               "Cordoba" = "Córdoba",
+                               "Entre Rios" = "Entre Ríos",
+                               "Rio Negro" = "Río Negro",
+                               "Tucuman" = "Tucumán")) %>%
+  select(anio, jurisdiccion, tasa)
+
+
+```
+
+-   **Exploración rápida de valores extremos:**
+
+    Se genera un boxplot para identificar posibles valores atípicos.
+
+    ```{r}
+    ggplot(natalidad_long, aes(x = "Argentina", y = tasa)) +
+      geom_boxplot(aes(fill = "Tasa de natalidad"), 
+                   width = 0.3, 
+                   alpha = 0.7, 
+                   color = "gray30") +
+      geom_jitter(width = 0.15, 
+                  alpha = 0.4, 
+                  color = viridis(1, option = "C")) +
+      scale_fill_manual(values = viridis(1, option = "C")) +
+      labs(
+        title = "Distribución de la Tasa de Natalidad",
+        subtitle = "Visualización de valores centrales y extremos",
+        x = "",
+        y = "Tasa de natalidad por mil habitantes",
+        fill = ""
+      ) +
+      coord_flip() +
+      theme_minimal(base_size = 12) +
+      theme(
+        legend.position = "none",
+        plot.title = element_text(face = "bold", size = 12, color = "#2c3e50"),
+        plot.subtitle = element_text(size = 10, color = "#34495e"),
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank()
+      )
+    ```
+
+    ### [Síntesis de la limpieza:]{.underline}
+
+-   El dataset quedó reducido a un formato ordenado (**tidy**) con **3 variables** (`anio`, `jurisdiccion`, `tasa`).
+
+-   La estructura ahora permite realizar visualizaciones dinámicas, comparaciones por provincias y análisis temporales.
+
+-   No se detectaron valores faltantes ni inconsistencias en las tasas, no se detectan valores extremos que requieran corrección.
+
+-   *La* *limpieza fue principalmente de **reestructuración y normalización de nombres**.*
+
+    ## Comunicación y reproducibilidad
+
+    La aplicación desarrollada con `Shiny` integra los siguientes elementos:
+
+    -   **Selección dinámica de provincias:** el usuario puede elegir visualizar una o varias jurisdicciones de interés.
+    -   **Visualización de la media nacional:** se incluye una curva de referencia para comparar el comportamiento provincial con la tendencia global.
+    -   **Evolución temporal:** un gráfico interactivo muestra cómo varió la tasa de natalidad en cada provincia y en el promedio nacional.
+    -   **KPIs destacados:** se calculan indicadores clave del año seleccionado, junto con su variación interanual, lo que permite identificar aumentos o disminuciones recientes.
+
+    Para garantizar una presentación clara y moderna, se empleó el paquete `bslib`, que aporta un diseño responsivo y adaptable.\
+    Asimismo, se trabajó bajo un **enfoque reproducible**:
+
+    -   El código de **limpieza de datos** se mantuvo separado en un archivo (`limpieza.R`) para favorecer la modularidad.\
+    -   La **estructura de carpetas** permite distinguir insumos (datasets), scripts de preparación y el código de la ShinyApp.\
+    -   El flujo de trabajo es totalmente replicable, de modo que cualquier usuario puede reproducir los resultados descargando el repositorio y ejecutando la aplicación.
+
+    ------------------------------------------------------------------------
+
+    # Conclusiones
+
+    La ShinyApp constituye una herramienta **interactiva y exploratoria** que facilita el análisis de la natalidad en Argentina desde una perspectiva tanto nacional como provincial.
+
+    Entre los principales aportes se destacan:
+
+    -   Permite **comparar tendencias provinciales con la media nacional**, detectando comportamientos diferenciales.\
+    -   Facilita la **interpretación visual de patrones de largo plazo**, observando caídas sostenidas o repuntes en determinados períodos.\
+    -   Los **KPIs por año y su variación interanual** brindan un panorama sintético y útil para el monitoreo de políticas públicas y planificación.\
+    -   El enfoque reproducible y organizado asegura que la aplicación pueda **extenderse o adaptarse** a otros conjuntos de datos de salud y demografía.
+
+## 
